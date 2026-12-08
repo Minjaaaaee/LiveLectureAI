@@ -213,18 +213,25 @@ cd Lecture-Hunter
 ```bash
 python3 -m venv pikmin
 source pikmin/bin/activate        # Windows: pikmin\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env              # .env 파일 열어서 아래 값 채우기
+pip install -r App/requirements.txt   # 백엔드 전용 (버전 고정)
+brew install ffmpeg                    # 유튜브 주소 모드·테스트용
+
+# Ollama 모델 받기
+ollama pull gemma2:2b
+ollama pull nomic-embed-text
+ollama pull llava
 ```
+
+`App/.env` 파일을 만들고 아래 값을 채워요.
 
 ```env
 SUPABASE_URL=여기에_입력
-SUPABASE_ANON_KEY=여기에_입력
+SUPABASE_ANON_KEY=여기에_입력        # 백엔드는 secret(service_role) 키
 LLM_MODEL=gemma2:2b
-VLM_MODEL=llama3.2-vision:11b
-WHISPER_MODEL_SIZE=medium
+VLM_MODEL=llava
+WHISPER_MODEL_SIZE=medium            # 번역까지 실시간으로 보려면 small
 WHISPER_DEVICE=auto
-VAD_THRESHOLD=0.3
+VAD_THRESHOLD=0.5
 ```
 
 > 💡 URL·KEY는 Supabase 대시보드 → Project Settings → API에서 확인
@@ -237,6 +244,17 @@ VAD_THRESHOLD=0.3
 cd Frontend && flutter pub get && cd ..
 ```
 
+`Frontend/env.json` 파일을 만들어요 (브라우저용 publishable/anon 키만, service_role 키 금지).
+
+```json
+{
+  "API_BASE_URL": "http://127.0.0.1:8000",
+  "WS_BASE_URL": "ws://127.0.0.1:8000",
+  "SUPABASE_URL": "https://<프로젝트>.supabase.co",
+  "SUPABASE_ANON_KEY": "sb_publishable_..."
+}
+```
+
 ---
 
 ### STEP 4. 실행하기
@@ -246,34 +264,36 @@ cd Frontend && flutter pub get && cd ..
 ollama serve
 ```
 
-**터미널 2** — 백엔드
+**터미널 2** — 백엔드 (모델을 불러오느라 처음 10~20초 걸려요)
 ```bash
-source pikmin/bin/activate
-cd App && uvicorn main:app --reload
+cd App
+../pikmin/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
+# 번역 자막까지 실시간으로 보려면 (M1 기준 medium은 번역을 못 따라가요)
+WHISPER_MODEL_SIZE=small ../pikmin/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-**터미널 3** — 프론트엔드
+**터미널 3** — 프론트엔드 (위젯 서버, 크롬 확장이 이 주소를 띄워요)
 ```bash
 cd Frontend
-flutter run -d chrome \
-  --web-port=9998 \
-  --dart-define=API_BASE_URL=http://127.0.0.1:8000 \
-  --dart-define=WS_BASE_URL=ws://127.0.0.1:8000 \
-  --dart-define=SUPABASE_URL=여기에_입력 \
-  --dart-define=SUPABASE_ANON_KEY=여기에_입력 \
-  --dart-define=LECTURE_ID=demo-lecture \
-  --dart-define=TARGET_LANG=Korean
+flutter run -d web-server --web-port=9998 --web-hostname=127.0.0.1 --dart-define-from-file=env.json
+# 또는 빌드해서 띄우기 (코드를 안 고칠 때, 가장 가벼움)
+flutter build web --dart-define-from-file=env.json && cd build/web && python3 -m http.server 9998 --bind 127.0.0.1
 ```
+
+> 💡 `flutter run -d chrome ...` 도 되지만 디버그용 크롬 창이 하나 더 떠요. 확장은 평소 쓰는 크롬에 설치하니 `web-server` 가 편해요.
 
 ---
 
-### STEP 5. 크롬 확장 프로그램 설치
+### STEP 5. 크롬 확장 프로그램 설치 _(최초 1회)_
 
 1. Chrome 주소창에 `chrome://extensions` 입력
 2. 오른쪽 위 **개발자 모드** 켜기
 3. **압축해제된 확장 프로그램을 로드합니다** 클릭 → `Extension/` 폴더 선택
-4. 🧩 아이콘 클릭 → Lecture Hunter 핀 고정
-5. 강의 탭에서 아이콘 클릭 → 위젯 실행
+4. 🧩 아이콘 클릭 → Lecture-Hunter 핀 고정
+5. 유튜브 강의 영상을 틀고 아이콘 클릭 → 위젯이 뜨고 자막이 들어와요 (배지 `ON`)
+6. 같은 탭에서 아이콘을 한 번 더 누르면 강의 종료 (전체 요약 저장)
+
+자세한 동작과 문제 해결은 [Extension/README.md](./Extension/README.md) 참고.
 
 ---
 
@@ -281,9 +301,9 @@ flutter run -d chrome \
 
 | 확인 항목 | 주소 |
 |---------|------|
-| 백엔드 | http://127.0.0.1:8000 |
-| 프론트엔드 | http://127.0.0.1:9998 |
-| 확장 프로그램 | 강의 탭 위에 위젯 등장 여부 확인 |
+| 백엔드 | http://127.0.0.1:8000/health |
+| 프론트엔드 | http://127.0.0.1:9998 (확장 없이 단독 실행 화면) |
+| 확장 프로그램 | 유튜브 탭 오른쪽 위에 위젯, 아이콘 배지 `ON` |
 
 <br>
 
@@ -353,10 +373,13 @@ Lecture-Hunter/
 │   ├── services/
 │   └── main.py
 ├── Extension/
-│   ├── background.js
 │   ├── manifest.json
-│   ├── offscreen.html
-│   └── offscreen.js
+│   ├── config.js        # 위젯·백엔드 주소
+│   ├── background.js    # 아이콘 켜기/끄기, 탭 오디오 권한, 화면 캡처
+│   ├── offscreen.*      # 탭 오디오 → 16kHz PCM → WebSocket
+│   ├── pcm-worklet.js
+│   ├── content.js       # 페이지 위 위젯 틀 (드래그·크기·전체화면)
+│   └── frame.*          # 위젯(127.0.0.1:9998)을 담는 확장 페이지
 ├── Frontend/
 │   ├── lib/
 │   ├── web/
